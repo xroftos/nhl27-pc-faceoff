@@ -18,7 +18,6 @@ constexpr size_t kInodesPerBlock  = kBlockSize / kInodeSize; // 390; the block t
 
 // Inode mode families: the high mode nibble selects the type. 0x416D/0x4168 are
 // directories, 0x816D/0x8168 are regular files (the low bits differ per subtree).
-constexpr uint16_t kModeTypeMask = 0xF000;
 constexpr uint16_t kModeTypeDir  = 0x4000;
 constexpr uint16_t kModeTypeFile = 0x8000;
 

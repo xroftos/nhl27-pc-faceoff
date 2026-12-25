@@ -22,7 +22,6 @@ constexpr size_t kS32IndirectOffset = 0x214;  // 5 x BlockSig32
 // entries at +0x68 then 5 indirect entries at +0x248, each a 32-byte signature
 // followed by the i64 block index at +32.
 constexpr size_t kS64InodeSigOffset      = 0x50;
-constexpr size_t kS64InodeSigSize       = 0x310;
 constexpr size_t kS64DirectOffset       = 0x68;
 constexpr size_t kS64IndirectOffset     = 0x248;
 constexpr size_t kBlockSig64Stride       = 40;

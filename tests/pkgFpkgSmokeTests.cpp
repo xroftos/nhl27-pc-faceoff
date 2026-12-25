@@ -58,7 +58,7 @@ bool Common::File::Open(const std::filesystem::path& name, Mode mode) {
 		return false; // the package chain only reads
 	}
 	m_file_name      = name;
-	m_p->handle = std::fopen(name.c_str(), "rb");
+	m_p->handle = std::fopen(name.string().c_str(), "rb");
 	return m_p->handle != nullptr;
 }
 
@@ -538,7 +538,8 @@ int main() {
 		const auto pkg_path = dir / scenario.file_name;
 		{
 			const std::vector<uint8_t> pkg = BuildFpkg(scenario.encrypted);
-			std::FILE*                 f   = std::fopen(pkg_path.c_str(), "wb");
+			// path::c_str() is wchar_t* on Windows; string() is the portable spelling.
+			std::FILE*                 f   = std::fopen(pkg_path.string().c_str(), "wb");
 			Check(f != nullptr, "cannot create the synthetic package");
 			const size_t wrote = std::fwrite(pkg.data(), 1, pkg.size(), f);
 			std::fclose(f);

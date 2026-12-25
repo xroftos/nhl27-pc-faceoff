@@ -25,10 +25,6 @@ inline uint32_t Rotr32(uint32_t value, unsigned bits) {
 	return bits == 0 ? value : ((value >> bits) | (value << (32 - bits)));
 }
 
-inline uint64_t Rotr64(uint64_t value, unsigned bits) {
-	return bits == 0 ? value : ((value >> bits) | (value << (64 - bits)));
-}
-
 inline uint64_t Rotl64(uint64_t value, unsigned bits) {
 	return bits == 0 ? value : ((value << bits) | (value >> (64 - bits)));
 }
