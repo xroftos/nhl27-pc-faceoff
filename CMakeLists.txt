@@ -925,17 +925,25 @@ target_compile_definitions(virtual_memory_allocation_tests PRIVATE
 
 # Common::SoftExitScope turns a fatal error of the current thread into a C++ exception: its
 # thrower and the renderer code that catches it need exceptions where they are off by default.
+# The crosscrease libs are no different on Linux (their try/catch talks to the
+# network stack, so exceptions are the natural error channel there).
 if(NOT KYTY_CLANG_CL)
 	target_compile_options(common PRIVATE -fexceptions)
 	set_source_files_properties(
 		"${KYTY_SOURCE_DIR}/graphics/host_gpu/renderer/pipeline/descriptors.cpp"
 		"${KYTY_SOURCE_DIR}/graphics/host_gpu/renderer/pipeline/pipelineCache.cpp"
+		"${KYTY_SOURCE_DIR}/libs/crosscreaseLive.cpp"
+		"${KYTY_SOURCE_DIR}/libs/crosscreaseOnline.cpp"
+		"${KYTY_SOURCE_DIR}/libs/crosscreaseSocial.cpp"
 		PROPERTIES COMPILE_OPTIONS -fexceptions)
 else()
 	target_compile_options(common PRIVATE /EHsc)
 	set_source_files_properties(
 		"${KYTY_SOURCE_DIR}/graphics/host_gpu/renderer/pipeline/descriptors.cpp"
 		"${KYTY_SOURCE_DIR}/graphics/host_gpu/renderer/pipeline/pipelineCache.cpp"
+		"${KYTY_SOURCE_DIR}/libs/crosscreaseLive.cpp"
+		"${KYTY_SOURCE_DIR}/libs/crosscreaseOnline.cpp"
+		"${KYTY_SOURCE_DIR}/libs/crosscreaseSocial.cpp"
 		PROPERTIES COMPILE_OPTIONS /EHsc)
 endif()
 
