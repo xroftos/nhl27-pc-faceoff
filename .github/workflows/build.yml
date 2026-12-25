@@ -1,3 +1,5 @@
+# Touched once on the fork so GitHub registers this inherited workflow
+# (forks do not index workflows that come with the fork itself).
 name: Build and Release KytyPS5
 
 on:
