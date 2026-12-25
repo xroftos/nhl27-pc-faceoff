@@ -221,10 +221,14 @@ public:
 		if (!CommitRange(backing_offset, size, &fresh)) {
 			return false;
 		}
+#if KYTY_PLATFORM == KYTY_PLATFORM_WINDOWS
+		// The prefault skip belongs to the lazy-commit machinery: CommitRange only
+		// reports a fresh range there, and only there does m_prefault exist.
 		if (fresh && !m_prefault) {
 			// Pages committed just now read as zero; a memset would only make them resident.
 			return true;
 		}
+#endif
 		std::lock_guard lock(m_mutex);
 		std::memset(m_backing_base + backing_offset, 0, size);
 		return true;

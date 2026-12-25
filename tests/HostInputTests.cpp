@@ -55,6 +55,17 @@ SDL_MouseButtonFlags GetMouseState(float* x, float* y) {
 #undef SDL_ShowCursor
 #undef SDL_GetMouseState
 
+// hostInput.cpp also calls into the system overlay and the DualSense input
+// pipe; this test covers the input mapping tables only, so both land here as
+// inert stubs instead of dragging in their translation units (and, through
+// systemOverlay.cpp, the crosscrease panel and the overlay renderer).
+namespace Libs::Graphics {
+bool ProcessSystemOverlayInput(const SDL_Event&) {
+	return false;
+}
+void InputPipeStart() {}
+} // namespace Libs::Graphics
+
 namespace Libs::Controller {
 void SetButton(int id, uint32_t button, bool down) {
 	if (id == 1) {
