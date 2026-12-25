@@ -29,6 +29,14 @@
 #include <unordered_map>
 #include <unordered_set>
 
+// environ is a C symbol: a block-scope extern inside the anonymous namespace
+// below binds to it with internal linkage (C++ [basic.link]) and never
+// resolves at link time, which the Linux link of scalar_provenance_tests hit.
+// Declared once here with C linkage instead.
+#if !defined(_WIN32)
+extern "C" char** environ;
+#endif
+
 namespace Common::Experiments {
 
 namespace {
@@ -219,7 +227,6 @@ void PrintEnvironment(uint64_t mask) {
 		::FreeEnvironmentStringsA(block);
 	}
 #else
-	extern char** environ;
 	for (char** entry = environ; entry != nullptr && *entry != nullptr; ++entry) {
 		vars.emplace_back(*entry);
 	}
