@@ -598,6 +598,13 @@ add_executable(pkg_crypto_tests EXCLUDE_FROM_ALL
 target_link_libraries(pkg_crypto_tests common)
 target_include_directories(pkg_crypto_tests PRIVATE ${inc_headers})
 
+add_executable(pkg_fpkg_smoke_tests EXCLUDE_FROM_ALL
+	"${KYTY_TESTS_DIR}/pkgFpkgSmokeTests.cpp"
+)
+target_compile_definitions(pkg_fpkg_smoke_tests PRIVATE KYTY_PKGFPKG_SMOKE_LINKS_COMMON=1)
+target_link_libraries(pkg_fpkg_smoke_tests common)
+target_include_directories(pkg_fpkg_smoke_tests PRIVATE ${inc_headers})
+
 add_executable(trophy_system_tests EXCLUDE_FROM_ALL
 	"${KYTY_TESTS_DIR}/TrophySystemTests.cpp"
 )

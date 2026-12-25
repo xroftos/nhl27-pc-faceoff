@@ -87,23 +87,26 @@ std::unique_ptr<OuterPfs> OuterPfs::Open(const std::filesystem::path& path, uint
 		return nullptr;
 	}
 
-	// Locate the plaintext superblock: magic 20130315 (LE i64) at block+0x08.
-	uint8_t probe[16] = {};
+	// Locate the plaintext superblock: version u64 == 2 at block+0x00 and
+	// magic 20130315 (LE i64) at block+0x08. ReadRawBlock reads whole 64 KiB
+	// blocks, so the probe buffer is a full block.
+	std::vector<uint8_t> probe(kOuterBlockSize);
 	const int hint_index = superblock_hint >= pfs_offset + kOuterBlockSize &&
 	                               (superblock_hint - pfs_offset) % kOuterBlockSize == 0
 	                           ? static_cast<int>((superblock_hint - pfs_offset) / kOuterBlockSize)
 	                           : -1;
 	if (hint_index >= 0 && hint_index < outer->m_block_count) {
-		if (outer->ReadRawBlock(hint_index, probe) && LoadLE64(probe + 8) == kSuperMagic) {
+		if (outer->ReadRawBlock(hint_index, probe.data()) && LoadLE64(probe.data()) == 2 &&
+		    LoadLE64(probe.data() + 8) == kSuperMagic) {
 			outer->m_super_index = hint_index;
 		}
 	}
 	if (outer->m_super_index < 0) {
 		// The data-first layout keeps the superblock right before the inode
 		// table, near the image end, so scan backwards from there.
-		uint8_t block_hint[16] = {};
 		for (int i = outer->m_block_count - 1; i >= 0; --i) {
-			if (outer->ReadRawBlock(i, block_hint) && LoadLE64(block_hint + 8) == kSuperMagic) {
+			if (outer->ReadRawBlock(i, probe.data()) && LoadLE64(probe.data()) == 2 &&
+			    LoadLE64(probe.data() + 8) == kSuperMagic) {
 				outer->m_super_index = i;
 				break;
 			}

@@ -40,16 +40,25 @@ Huffman (Old/New кодовые длины, 3-потоковое ядро), Golo
 (raw/sub/delta), excess framing, scaled distances.
 
 ### 3. `pkgFpkg.{h,cpp}` — заголовок FPKG
-- Магик `\x7FFIH`, версия 3; CNT-блок ищется сканом в первом 0x80 байтах.
+- Магик `\x7FFIH` (ровно 4 байта; @0x05 — signed-байт варианта), версия 3.
+- Компоновка finalized-образа: FIH-регион 0x10000 → PFS-образ → CNT-контейнер.
+  CNT ищется по указателю `FIH@0x58` (абсолютное смещение; validated по магику,
+  форме полей и форме content-id «XXXXXXX-XXXXXXXXX_XX-…»), с фолбэк-сканом
+  FIH-региона на первые 0x10000 байтов. (Первый вариант искал CNT в первых
+  0x80 байтах файла — там он физически не помещается; исправлено по
+  ProsperoFihBuilder.)
 - `entry_table_offset` — **u32** @0x18 CNT (восстановленная после сессии-2
   читала u64 — баг); `pfs_size` u64 @0x18 FIH; хинт супер-блока u64 @0x20 FIH
-  с валидацией выравнивания (0 = скан от эмулятора).
+  (абсолютное смещение, как пишет билдер: `0x10000 + image-relative`) с
+  валидацией выравнивания (0 = скан от эмулятора).
 - `EKPFS = ComputeKeys(cid, '0'*32, idx=1)` — SHA3-лестница. Сплит
   data/tweak-ключей делается на стороне XTS-лестницы, EKPFS сам не сплитится.
 
 ### 4. `pkgOuterPfs.{h,cpp}` — внешний PFS-конверт (S32)
-- Суперблок: plaintext, magic `20130315` @+8 (LE i64); хинт FIH или обратный
-  скан (data-first держит его ближе к концу образа).
+- Суперблок: plaintext, проба `u64@0 == 2` + `u64@8 == 20130315` (LE i64);
+  хинт FIH или обратный скан (data-first держит его ближе к концу образа).
+  Проба читает полный 64 КиБ блок (первый вариант писал его в 16-байтовый
+  буфер — смахивание стека на каждом открытии; поймано smoke-тестом под ASan).
 - Ключевая лестница: `inner = HMAC(EKPFS, seed16)`,
   `encKey = HMAC(inner, LE32(1)‖seed16)`, tweak=encKey[0:16], data=encKey[16:32]
   → `PkgCrypto::AesXts(data, tweak)`. Seed `PPRPLAIN-NOAUTH!` — plain-ветка.
@@ -115,15 +124,30 @@ InnerPfsReader → выбор базы корня (`uroot/app0` → `uroot` → 
   (`*.pkg;*.fpkg`), `IsArchivePath`, подпись в статус-баре.
 
 ### 9. Тесты
-`tests/pkgCryptoTests.cpp` + цель `pkg_crypto_tests` в CMakeLists —
-все KAT-векторы проходят (g++, -O2).
+- `tests/pkgCryptoTests.cpp` + цель `pkg_crypto_tests` — KAT-векторы
+  SHA-256/SHA3-256/HMAC/AES ECB-CBC-XTS; все проходят (g++, -O2).
+- `tests/pkgFpkgSmokeTests.cpp` + цель `pkg_fpkg_smoke_tests` —
+  **end-to-end smoke-тест**: собирает синтетический, но побайтово
+  реалистичный FPKG (FIH-регион 0x10000 с CNT после образа, внешний PFS с
+  настоящим XTS-шифрованием и классификацией секторов, plaintext-суперблок,
+  NAPS с RUN-ребазой и sentinel-fidx, внутренний PFSv2 в data-first
+  компоновке), пишет во временный файл и открывает через реальную цепочку
+  `OpenFpkgArchive`. EKPFS/XTS-лестница вычисляются в тесте независимо от
+  прод-кода. Проверяет Find/List/Read, вложенные каталоги, оконные чтения,
+  отрицательные пробы. Пройден под g++ -O2 и под ASan+UBSan (0 ошибок).
+  Именно он поймал два реальных бага: поиск CNT в первых 0x80 байтах и
+  16-байтовый буфер пробы супер-блока (смахивание стека).
+  Для CMake-сборки тест линкует `common` и определяет
+  `KYTY_PKGFPKG_SMOKE_LINKS_COMMON`; автономный g++-прогон использует
+  stand-in `Common::File`.
 
 ## Проверки сборки в этой среде
 - Нет cmake и сабмодуля zarchive: все новые/изменённые TU прогнаны
   `g++ -std=c++20 -fsyntax-only -Wall -Wextra` (0 предупреждений;
   единственное предупреждение в archive.cpp — предсуществующий
-  `-Wmissing-field-initializers` в ParsePath из HEAD). KAT-тесты скомпилированы
-  и пройдены напрямую g++.
+  `-Wmissing-field-initializers` в ParsePath из HEAD). KAT- и smoke-тесты
+  скомпилированы и пройдены напрямую g++ (smoke — дополнительно под
+  ASan+UBSan).
 
 ## Что осталось
 
@@ -131,16 +155,21 @@ InnerPfsReader → выбор базы корня (`uroot/app0` → `uroot` → 
 |------|-----------|--------|
 | 1 | pkgKraken-порт | ✅ `ba3f04e` |
 | 2 | Автотест Kraken (фикстуры из реального образа) | ⬜ нужен реальный образ |
-| 3 | Внешний S32 + внутренний PFSv2 + NAPS | ✅ написано; ⬜ валидация на реальном FPKG |
+| 3 | Внешний S32 + внутренний PFSv2 + NAPS | ✅ написано + ✅ end-to-end smoke-тест (синтетический FPKG, ASan-clean); ⬜ валидация на реальном FPKG |
 | 4 | FFPFSC: PFSC (готов: `pkgPfsc`) + exFAT-слой | ⬜ exFAT-ридер + бэкенд |
 | 5 | CNT-записи пака (sce_sys вне PFS → члены архива) | ⬜ (сейчас param.json вне PFS недоступен — эмулятор стартует с дефолтами) |
 | 6 | Полная сборка (нужен cmake + zarchive) и прогон на NHL 27 | ⬜ машина пользователя |
 
 ### Известные риски / заметки
 - Точность всех смещений сверена с MIT-источниками (outerpfs.cs, innerpfs.cs,
-  ps5inner.cs, ProsperoNapsLayout.cs, ProsperoInnerImageAssembler.cs) и
+  ps5inner.cs, ProsperoNapsLayout.cs, ProsperoInnerImageAssembler.cs,
+  ProsperoFihBuilder.cs, ProsperoCntBuilder.cs) и
   `docs/faceoff-pkg/formats.md`; латентные баги MIT-ридера (ib@0x248, i64@+32)
-  исправлены. Финальная валидация — только на реальном образе NHL 27.
+  исправлены. Smoke-тест покрывает компоновку finalized-образа, XTS-лестницу,
+  классификацию секторов, S32-деревья, NAPS-диалект compatible-coffset-v1 и
+  внутренний PFSv2. Не покрыто тестом: Kraken-сжатые блоки, sparse-диалекты
+  (indexed/sparse-fidx), plain-ветка `PPRPLAIN-NOAUTH!`, образы > 4 ГиБ —
+  их закроет валидация на реальном образе NHL 27.
 - Хинт супер-блока FIH @0x20 может отсутствовать — есть обратный скан.
 - `pfs_image.dat` в реальных FPKG всегда Kraken-сжат по NAPS-плану; читатель
   не предполагает сырой PFS (восстановление сессии-2 убрано).
