@@ -1,5 +1,6 @@
 #include "common/archive.h"
 
+#include "common/pkgFpkgReader.h"
 #include "common/stringUtils.h"
 
 #include <algorithm>
@@ -21,22 +22,6 @@
 #endif
 
 namespace Common {
-
-// Backends expose immutable metadata and offset-based reads. Cursor management, path routing,
-// reader lifetime and the host-stack worker are shared by every archive format.
-class ArchiveReader {
-public:
-	struct Entry {
-		uint64_t id;
-		uint64_t size;
-		bool     is_file;
-	};
-
-	virtual ~ArchiveReader()                                                       = default;
-	virtual std::optional<Entry>        Find(std::string_view member)              = 0;
-	virtual std::vector<File::DirEntry> List(std::string_view member)              = 0;
-	virtual uint64_t Read(uint64_t id, uint64_t offset, uint32_t size, void* data) = 0;
-};
 
 namespace {
 
@@ -87,12 +72,20 @@ std::shared_ptr<ArchiveReader> OpenZArchive(const std::filesystem::path& path) {
 	return reader ? std::make_shared<ZArchiveReaderBackend>(std::move(reader)) : nullptr;
 }
 
+// PS5 FPKG (.pkg / .fpkg) backend: the FIH → outer PFS → NAPS → inner PFSv2 chain
+// lives in pkgFpkgReader.cpp / pkgOuterPfs.cpp / pkgNaps.cpp / pkgPfsReader.cpp.
+// The FFPFSC wrapper (.ffpfs / .ffpfsc) still needs its PFSC + exFAT payload
+// layers and is not registered yet.
+std::shared_ptr<ArchiveReader> OpenFpkg(const std::filesystem::path& path) {
+	return PkgFpkgReader::OpenFpkgArchive(path);
+}
+
 struct ArchiveFormat {
 	std::string_view extension;
 	std::shared_ptr<ArchiveReader> (*open)(const std::filesystem::path&);
 };
 
-constexpr ArchiveFormat Formats[] = {{".zar", OpenZArchive}};
+constexpr ArchiveFormat Formats[] = {{".zar", OpenZArchive}, {".pkg", OpenFpkg}, {".fpkg", OpenFpkg}};
 using NativeView                  = std::basic_string_view<std::filesystem::path::value_type>;
 
 const ArchiveFormat* FindFormat(NativeView path) {

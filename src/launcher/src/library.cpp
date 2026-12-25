@@ -727,6 +727,9 @@ std::vector<GameEntry> scan_games(const std::string& roots, SizeCache& sizes)
 
 	// STEP6:6e: a .zar file as a game root (case-insensitive extension). Nothing inside the archive is read:
 	// name, serial and icon can't come from it without zarchive, so none are invented.
+	// A PS5 .pkg / .fpkg is the same kind of root: the emulator opens it through the
+	// archive layer (outer PFS -> NAPS -> inner PFSv2), but the launcher cannot look
+	// inside, so the file stem is the name and there is no title id, version or icon.
 	auto add_archive = [&](const fs::path& file)
 	{
 		std::string ext = path_utf8(file.extension());
@@ -734,7 +737,7 @@ std::vector<GameEntry> scan_games(const std::string& roots, SizeCache& sizes)
 		{
 			c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
 		}
-		if (ext != ".zar")
+		if (ext != ".zar" && ext != ".pkg" && ext != ".fpkg")
 		{
 			return;
 		}
@@ -766,9 +769,10 @@ std::vector<GameEntry> scan_games(const std::string& roots, SizeCache& sizes)
 		const fs::path root = utf8_path(root_text);
 		if (!fs::is_directory(root, ec))
 		{
-			// STEP6:6e: a .zar archive listed as a root is a game of its own. The emulator reads ZArchive
-			// files directly, but the launcher can't look inside one: the name is the file stem and there is
-			// no title id, version or icon (that would need zarchive).
+			// STEP6:6e: a .zar / .pkg / .fpkg archive listed as a root is a game of its own. The
+			// emulator reads ZArchive and FPKG files directly, but the launcher can't look inside
+			// one: the name is the file stem and there is no title id, version or icon (that
+			// would need zarchive / the package readers).
 			if (fs::is_regular_file(root, ec))
 			{
 				add_archive(root);
