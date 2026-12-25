@@ -4,8 +4,10 @@
 Запуск игр, упакованных в **FPKG** (`.pkg` / `.fpkg`) и **FFPFSC**
 (`.ffpfsc` / `.ffpfs`), напрямую из пака через архивный слой эмулятора
 (`Formats[]`, виртуальные пути `arch!/`) — без предварительной распаковки.
-Обе цепочки написаны и покрыты end-to-end smoke-тестами; осталась валидация
-на реальных образах.
+Обе цепочки написаны, покрыты end-to-end smoke-тестами и **собраны релизом
+GitHub Actions** (Windows clang-cl и Linux clang, все тесты зелёные на обеих
+платформах); осталась валидация на реальных образах. Готовый релиз:
+https://github.com/xroftos/nhl27-pc-faceoff/releases/tag/KytyPS5-2026-12-25-1e1c5f6
 
 ## Архитектура цепочки FFPFSC
 
@@ -230,8 +232,36 @@ InnerPfsReader → выбор базы корня (`uroot/app0` → `uroot` → 
   ASan+UBSan, 0 ошибок). CMake-режим FFPFSC-теста (с реальным `File`)
   проверен `-fsyntax-only` с `KYTY_PKGFFPFSC_SMOKE_LINKS_COMMON=1`.
 - Изменения CMake (zlib в 3rdparty, линковка common, цель
-  `pkg_ffpfsc_smoke_tests`) в этой среде не собирались — нет cmake; полный
-  прогон на машине пользователя.
+  `pkg_ffpfsc_smoke_tests`) в этой среде не собирались — нет cmake; **позже
+  полностью закрыты GitHub Actions** (см. ниже).
+
+## Сборка и тесты на GitHub Actions
+
+Ветка собирается workflow «Build and Release KytyPS5» (dispatch на
+`feature/pkg-ffpfsc-archives`, прогон
+https://github.com/xroftos/nhl27-pc-faceoff/actions/runs/51754887572):
+Windows (clang-cl, MSVC STL) и Linux (clang, ubuntu-24.04), полная CMake-сборка
+с zlib FetchContent, ctest на обеих платформах — **100% Passed** (18/18 Linux,
+16/16 Windows), включая `pkg_crypto`, `pkg_fpkg_smoke`, `pkg_ffpfsc_smoke`.
+Release-джоба публикует готовые архивы:
+https://github.com/xroftos/nhl27-pc-faceoff/releases/tag/KytyPS5-2026-12-25-1e1c5f6
+(`…-Windows-x64.zip`, `…-Linux-x86_64.tar.gz`).
+
+Workflow унаследован от ветки `opt/nhl27-fixes` и до этого **не запускался
+ни разу** (0 runs и у апстрима), поэтому по ходу первых прогонов чинились
+его собственные мины — коммиты `09835a1`, `702228c`, `6e7dcf7`, `dc80b50`,
+`3a1de24`, `1e1c5f6`:
+- pkg-тесты добавлены в Build/ctest-шаги и зарегистрированы в ctest;
+  `pkgKraken` портирован с `__builtin_*` на `std::countl_zero`/ручные
+  перестановки (чистый MSVC);
+- портабельные пути в тестах (`path::c_str()` — `wchar_t*` на Windows);
+- zlib-таргет без gz*-файлов (их POSIX-вызовы не собираются без родного
+  configure zlib);
+- `host_input_tests` линкует CrossCreaseNet + стабы оверлея/пайпа;
+- `-fexceptions` для CrossCreaseNet и `src/libs/crosscrease*.cpp` на Linux;
+- `m_prefault` (Windows-only member) — под `KYTY_PLATFORM`-гвардом;
+- `environ` — `extern "C"` на файловом уровне (анонимный неймспейс давал
+  внутреннюю линковку и undefined reference).
 
 ## Что осталось
 
@@ -242,7 +272,7 @@ InnerPfsReader → выбор базы корня (`uroot/app0` → `uroot` → 
 | 3 | Внешний S32 + внутренний PFSv2 + NAPS | ✅ написано + ✅ end-to-end smoke-тест (синтетический FPKG, ASan-clean); ⬜ валидация на реальном FPKG |
 | 4 | FFPFSC: PFSC + exFAT + бэкенд | ✅ написано + ✅ end-to-end smoke-тест (5 сцен, ASan-clean); ⬜ валидация на реальном FFPFSC |
 | 5 | CNT-записи пака (sce_sys вне PFS → члены архива) | ⬜ (сейчас param.json вне PFS недоступен — эмулятор стартует с дефолтами) |
-| 6 | Полная сборка (нужен cmake + zarchive; zlib добавлен в 3rdparty) и прогон на NHL 27 | ⬜ машина пользователя |
+| 6 | Полная сборка | ✅ GitHub Actions: релиз `KytyPS5-2026-12-25-1e1c5f6` (Windows+Linux, 100% ctest); ⬜ прогон реального образа NHL 27 на машине пользователя |
 
 ### Известные риски / заметки
 - Точность всех смещений сверена с MIT-источниками (outerpfs.cs, innerpfs.cs,
