@@ -14,7 +14,7 @@ DLSS, XeSS and FSR 2 upscaling · DLSS 5 and frame generation (experimental) · 
 [![Join the Puck Peak Discord](https://img.shields.io/badge/Discord-Join_Puck_Peak-5865F2?style=for-the-badge&logo=discord&logoColor=white)](https://gg.puckpeak.com)
 [![Buy me a coffee](https://img.shields.io/badge/Ko--fi-Buy_me_a_coffee-FF5E5B?style=for-the-badge&logo=ko-fi&logoColor=white)](https://ko-fi.com/iksperial)
 
-[Quick start](QUICKSTART.md) &nbsp;·&nbsp; [What's new](CHANGELOG.md) &nbsp;·&nbsp; [Play online](docs/online.md) &nbsp;·&nbsp; [Known issues](#known-issues)
+[Quick start](QUICKSTART.md) &nbsp;·&nbsp; [What's new](CHANGELOG.md) &nbsp;·&nbsp; [Play online](docs/online.md) &nbsp;·&nbsp; [PS5 packages](docs/ps5-packages.md) &nbsp;·&nbsp; [Known issues](#known-issues)
 
 </div>
 
