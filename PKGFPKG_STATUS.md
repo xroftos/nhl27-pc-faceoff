@@ -1,9 +1,42 @@
 # Статус: поддержка FPKG / FFPFSC в nhl27-pc-faceoff
 
 ## Цель
-Запуск игр, упакованных в **FPKG** (`.pkg` / `.fpkg`), напрямую из пака через
-архивный слой эмулятора (`Formats[]`, виртуальные пути `arch!/`) — без
-предварительной распаковки. FFPFSC (`.ffpfsc` / `.ffpfs`) — следующий этап.
+Запуск игр, упакованных в **FPKG** (`.pkg` / `.fpkg`) и **FFPFSC**
+(`.ffpfsc` / `.ffpfs`), напрямую из пака через архивный слой эмулятора
+(`Formats[]`, виртуальные пути `arch!/`) — без предварительной распаковки.
+Обе цепочки написаны и покрыты end-to-end smoke-тестами; осталась валидация
+на реальных образах.
+
+## Архитектура цепочки FFPFSC
+
+```
+.ffpfsc файл (тот же конверт FIH/CNT, что и FPKG)
+  └─ FIH/CNT заголовок .................... pkgFpkg.{h,cpp}   (общий с FPKG)
+  └─ внешний PFS-конверт (S32) ........... pkgOuterPfs.{h,cpp} (общий с FPKG)
+      └─ uroot держит один PFSC-файл ("<titleId>.exfat" у mkpfs;
+          находится по магику "PFSC", имя не важно)
+          └─ PFSC-поток .................. pkgPfsc.{h,cpp}   (таблица офсетов,
+                          блоки raw/zlib, кэш 1 блока, PfscMountSource)
+              └─ exFAT-образ ............. pkgExfat.{h,cpp}  (boot sector, FAT,
+                          NoFatChain, диренты 0x83/0x81/0x82/0x85/0xC0/0xC1,
+                          UTF-16 имена)
+                  └─ /app0 (или корень exFAT) → корень архива
+                                            (pkgFfpfscReader.{h,cpp})
+```
+
+Лейаут PFSC-заголовка (0x30 байт): сцено-стандарт — версия u32@0x08,
+blocksize u32@0x0C + u64@0x10, tablePos u64@0x18 (обычно 0x400),
+dataStart u64@0x20 (у mkpfs всегда 0x10000), logical size u64@0x28;
+`(blockCount+1)` u64-офсетов, дальше данные. Блок длиной == blocksize —
+сырой, короче — один zlib-поток (2-байтовая «шапка» из formats.md §5 — это
+CMF/FLG самого zlib-потока). blockCount берётся из `logical/blockSize`
+(у mkpfs таблица добита нулями до 0x10000, размер таблицы ≠ числу блоков);
+при отсутствии поля размера — из монотонного префикса таблицы. Конфликт
+лейаутов (formats.md §5 даёт все поля со сдвигом +4) разрешён
+авто-детектом с жёсткой валидацией (`TrySceneLayout` → `TryShiftedLayout`):
+сцено-лейаут первичен — его пишут оба рабочих конвертера
+(PS4pkg_to_ffpfsc и PS5-FFPFSC-PRO, у обоих внутри mkpfs), файлы монтируются
+на реальных PS5.
 
 ## Архитектура цепочки FPKG
 
@@ -116,12 +149,20 @@ InnerPfsReader → выбор базы корня (`uroot/app0` → `uroot` → 
 
 ### 8. Интеграция
 - `archive.h`: `ArchiveReader` вынесен в публичный заголовок (нужен бэкендам
-  в других TU); `archive.cpp`: `Formats[] = {.zar, .pkg, .fpkg}`.
-  `.ffpfs`/`.ffpfsc` пока **не** зарегистрированы (нужен exFAT-слой).
-- `--game x.pkg` работает через общий путь `IsSupportedArchive` →
-  `MakeArchivePath` (main.cpp менять не пришлось).
-- Лаунчер: `add_archive` принимает `.pkg`/`.fpkg`, фильтры диалогов выбора
-  (`*.pkg;*.fpkg`), `IsArchivePath`, подпись в статус-баре.
+  в других TU); `archive.cpp`: `Formats[]` — `.zar`, `.pkg`/`.fpkg` (FPKG),
+  `.ffpfsc`/`.ffpfs` (FFPFSC). Конверт FIH/CNT общий, поэтому пары
+  расширений открываются через кросс-фолбэк: сначала родная цепочка, затем
+  вторая (`OpenFpkgEnvelope` / `OpenFfpfscEnvelope`).
+- `--game x.pkg` / `x.ffpfsc` работает через общий путь `IsSupportedArchive`
+  → `MakeArchivePath` (main.cpp менять не пришлось).
+- Лаунчер: `add_archive` принимает `.pkg`/`.fpkg`/`.ffpfsc`/`.ffpfs`, фильтры
+  диалогов выбора (`*.pkg;*.fpkg;*.ffpfsc;*.ffpfs`), `IsArchivePath`, подпись
+  в статус-баре.
+- Сборка: zlib (нужен PFSC-блокам этапа 2) добавлен в `3rdparty/CMakeLists.txt`
+  — v1.3.1 через FetchContent populate-only (свой CMakeLists zlib хардкодит
+  SHARED и примеры), статическая цель `kyty_zlib` с алиасом `ZLIB::ZLIB` по
+  образцу zarchive; линкуется в `common` (PRIVATE) и напрямую в
+  `pkg_ffpfsc_smoke_tests` (тест жмёт свои блоки сам).
 
 ### 9. Тесты
 - `tests/pkgCryptoTests.cpp` + цель `pkg_crypto_tests` — KAT-векторы
@@ -142,14 +183,55 @@ InnerPfsReader → выбор базы корня (`uroot/app0` → `uroot` → 
   Для CMake-сборки тест линкует `common` и определяет
   `KYTY_PKGFPKG_SMOKE_LINKS_COMMON`; автономный g++-прогон использует
   stand-in `Common::File`.
+- `tests/pkgFfpfscSmokeTests.cpp` + цель `pkg_ffpfsc_smoke_tests` —
+  end-to-end smoke-тест цепочки FFPFSC: тот же конверт FIH/CNT, внешний PFS
+  (XTS-шифрованный или plain `PPRPLAIN-NOAUTH!`), PFSC-обёртка синтетического
+  exFAT-тома (boot-сектор, FAT-цепочки, bitmap/upcase/label-диренты,
+  app0/eboot.bin + sce_sys/param.json). Пять сцен: encrypted + сцено-лейаут
+  PFSC; plain + непадденный последний блок (zero-fill хвоста на кэше); plain +
+  NoFatChain + packed-таблица + дерево в корне exFAT (корень архива — "");
+  plain + сдвинутый лейаут заголовка (formats.md §5, blockCount из
+  монотонного префикса таблицы); негативная — uroot без PFSC-файла. EKPFS- и
+  XTS-лестницы и zlib-потоки тест строит независимо от прод-кода. Пройден
+  под g++ -O2 и ASan+UBSan (0 ошибок).
+
+### 10. Цепочка FFPFSC (этап 2)
+- `pkgPfsc.{h,cpp}` — переписан: авто-детект двух лейаутов 0x30-заголовка
+  PFSC. Сцено-лейаут (на нём оба рабочих конвертера сцены, оба внутри mkpfs):
+  версия u32@0x08 = 6, blockSize u32@0x0C + u64@0x10, tablePos u64@0x18
+  (обычно 0x400), dataStart u64@0x20 (у mkpfs 0x10000), logicalSize u64@0x28 —
+  первичен, с перекрёстной проверкой logicalSize/blockSize == blockCount.
+  Сдвинутый (+4 у пяти полей, formats.md §5, без поля размера) — фолбэк по
+  структурным проверкам. `DecodeBlock`: stored == blockSize → сырой блок;
+  короче → один zlib-поток (2-байтовая «шапка» из formats.md §5 — это
+  CMF/FLG самого zlib), допуск produced <= blockSize — непадденный хвост
+  Sony добивается нулями на уровне кэша блока.
+- `pkgExfat.{h,cpp}` — exFAT-ридер поверх `PkgPfsReader::MountSource`,
+  clean-room по публичной спеке Microsoft (rev 1.0): boot-сектор, FAT u32,
+  кластерный heap, диренты 0x83/0x81/0x82/0x85/0xC0/0xC1, NoFatChain, имена
+  UTF-16LE → UTF-8, сравнение ASCII case-insensitive. Интерфейс зеркалит
+  `InnerPfsReader`: Find/List/Read, id = индекс узла, ленивая материализация
+  листингов, кэш последней цепочки для последовательных чтений.
+- `pkgFfpfscReader.{h,cpp}` — `OpenFfpfscArchive`: ParseFpkgHeader →
+  OuterPfs::Open → поиск PFSC-файла в uroot по магику (имя не важно; mkpfs
+  называет `<titleId>.exfat`) → `PfscMountSource` (таблица (blockCount+1) u64
+  в памяти; blockCount = logicalSize/blockSize, иначе монотонный префикс
+  таблицы — у mkpfs она добита нулями до dataStart, размер таблицы ≠ числу
+  блоков; кэш одного блока, zero-fill хвоста) → `ExfatReader::Open` → выбор
+  корня архива: `app0`, иначе корень exFAT, приоритет — где лежит eboot.bin
+  (паттерн `OpenFpkgArchive`). Ошибки — printf в stdout, как у FPKG-бэкенда.
 
 ## Проверки сборки в этой среде
 - Нет cmake и сабмодуля zarchive: все новые/изменённые TU прогнаны
   `g++ -std=c++20 -fsyntax-only -Wall -Wextra` (0 предупреждений;
   единственное предупреждение в archive.cpp — предсуществующий
-  `-Wmissing-field-initializers` в ParsePath из HEAD). KAT- и smoke-тесты
-  скомпилированы и пройдены напрямую g++ (smoke — дополнительно под
-  ASan+UBSan).
+  `-Wmissing-field-initializers` в ParsePath из HEAD). KAT- и оба smoke-теста
+  скомпилированы и пройдены напрямую g++ (оба smoke — дополнительно под
+  ASan+UBSan, 0 ошибок). CMake-режим FFPFSC-теста (с реальным `File`)
+  проверен `-fsyntax-only` с `KYTY_PKGFFPFSC_SMOKE_LINKS_COMMON=1`.
+- Изменения CMake (zlib в 3rdparty, линковка common, цель
+  `pkg_ffpfsc_smoke_tests`) в этой среде не собирались — нет cmake; полный
+  прогон на машине пользователя.
 
 ## Что осталось
 
@@ -158,9 +240,9 @@ InnerPfsReader → выбор базы корня (`uroot/app0` → `uroot` → 
 | 1 | pkgKraken-порт | ✅ `ba3f04e` |
 | 2 | Автотест Kraken (фикстуры из реального образа) | ⬜ нужен реальный образ |
 | 3 | Внешний S32 + внутренний PFSv2 + NAPS | ✅ написано + ✅ end-to-end smoke-тест (синтетический FPKG, ASan-clean); ⬜ валидация на реальном FPKG |
-| 4 | FFPFSC: PFSC (готов: `pkgPfsc`) + exFAT-слой | ⬜ exFAT-ридер + бэкенд |
+| 4 | FFPFSC: PFSC + exFAT + бэкенд | ✅ написано + ✅ end-to-end smoke-тест (5 сцен, ASan-clean); ⬜ валидация на реальном FFPFSC |
 | 5 | CNT-записи пака (sce_sys вне PFS → члены архива) | ⬜ (сейчас param.json вне PFS недоступен — эмулятор стартует с дефолтами) |
-| 6 | Полная сборка (нужен cmake + zarchive) и прогон на NHL 27 | ⬜ машина пользователя |
+| 6 | Полная сборка (нужен cmake + zarchive; zlib добавлен в 3rdparty) и прогон на NHL 27 | ⬜ машина пользователя |
 
 ### Известные риски / заметки
 - Точность всех смещений сверена с MIT-источниками (outerpfs.cs, innerpfs.cs,
@@ -176,8 +258,21 @@ InnerPfsReader → выбор базы корня (`uroot/app0` → `uroot` → 
 - `pfs_image.dat` в реальных FPKG всегда Kraken-сжат по NAPS-плану; читатель
   не предполагает сырой PFS (восстановление сессии-2 убрано).
 - Диалекты NAPS валидируются sentinel-fidx + пробой /uroot (бюджет 32 МиБ).
+- FFPFSC: реальных файлов в среде нет — все факты из mkpfs (encoder/decoder,
+  consts) и exfat_writer.py. Сцено-лейаут PFSC первичен (оба рабочих
+  конвертера сцены пишут его; сдвинутый из formats.md §5 — фолбэк по
+  структурным проверкам), blockCount — из logicalSize/blockSize, поскольку у
+  mkpfs таблица добита нулями до dataStart. Смоук-тест покрывает обе ветки
+  лейаута, NoFatChain, packed/padded таблицы и частичный последний блок;
+  непокрытое (несколько PFSC-файлов в uroot, большие тома, фрагментированные
+  цепочки) закроет валидация на реальном образе.
+- exFAT-ридер — подмножество спеки, достаточное для монтирования тома:
+  только чтение, нет записи/дефрагментации/UTC-таймстемпов.
 
 ### Лицензии
 - Всё новое — GPL-2.0 (форк); форматные знания — из faceoff-pkg RE.
 - MIT-референсы (pearlxcore/ProsperoPkgTool) — clean-room порт идей, код
   GPL-источников не копировался. `docs/faceoff-pkg/license.md` — детали.
+- zlib (v1.3.1, Jean-loup Gailly / Mark Adler) — пермиссивная zlib license;
+  подключён FetchContent'ом в 3rdparty, лицензия ставится в `licenses/zlib`
+  при install.

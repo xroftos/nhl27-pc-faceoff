@@ -42,6 +42,7 @@ target_link_libraries(common
 		spdlog::spdlog
 		ZArchive::zarchive
 			libzstd_static
+		ZLIB::ZLIB
 		nlohmann_json::nlohmann_json
 )
 if(APPLE)

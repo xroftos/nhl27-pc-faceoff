@@ -1,5 +1,6 @@
 #include "common/archive.h"
 
+#include "common/pkgFfpfscReader.h"
 #include "common/pkgFpkgReader.h"
 #include "common/stringUtils.h"
 
@@ -74,9 +75,21 @@ std::shared_ptr<ArchiveReader> OpenZArchive(const std::filesystem::path& path) {
 
 // PS5 FPKG (.pkg / .fpkg) backend: the FIH → outer PFS → NAPS → inner PFSv2 chain
 // lives in pkgFpkgReader.cpp / pkgOuterPfs.cpp / pkgNaps.cpp / pkgPfsReader.cpp.
-// The FFPFSC wrapper (.ffpfs / .ffpfsc) still needs its PFSC + exFAT payload
-// layers and is not registered yet.
-std::shared_ptr<ArchiveReader> OpenFpkg(const std::filesystem::path& path) {
+// The FFPFSC wrapper (.ffpfs / .ffpfsc) chains the same container header and
+// outer PFS into a PFSC payload holding an exFAT volume (pkgFfpfscReader.cpp /
+// pkgPfsc.cpp / pkgExfat.cpp). Both share the "\x7FFIH" envelope, so either
+// extension tries its native chain first and the other as a fallback.
+std::shared_ptr<ArchiveReader> OpenFpkgEnvelope(const std::filesystem::path& path) {
+	if (auto reader = PkgFpkgReader::OpenFpkgArchive(path)) {
+		return reader;
+	}
+	return PkgFfpfscReader::OpenFfpfscArchive(path);
+}
+
+std::shared_ptr<ArchiveReader> OpenFfpfscEnvelope(const std::filesystem::path& path) {
+	if (auto reader = PkgFfpfscReader::OpenFfpfscArchive(path)) {
+		return reader;
+	}
 	return PkgFpkgReader::OpenFpkgArchive(path);
 }
 
@@ -85,7 +98,11 @@ struct ArchiveFormat {
 	std::shared_ptr<ArchiveReader> (*open)(const std::filesystem::path&);
 };
 
-constexpr ArchiveFormat Formats[] = {{".zar", OpenZArchive}, {".pkg", OpenFpkg}, {".fpkg", OpenFpkg}};
+constexpr ArchiveFormat Formats[] = {{".zar", OpenZArchive},
+                                     {".pkg", OpenFpkgEnvelope},
+                                     {".fpkg", OpenFpkgEnvelope},
+                                     {".ffpfs", OpenFfpfscEnvelope},
+                                     {".ffpfsc", OpenFfpfscEnvelope}};
 using NativeView                  = std::basic_string_view<std::filesystem::path::value_type>;
 
 const ArchiveFormat* FindFormat(NativeView path) {

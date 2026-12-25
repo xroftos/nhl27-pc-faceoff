@@ -316,13 +316,13 @@ std::string TrimText(const std::string& s)
 	return s.substr(b, e - b);
 }
 
-// A .zar archive (the emulator's ZArchive format) or a PS5 package (.pkg / .fpkg),
-// whatever the case of the extension.
+// A .zar archive (the emulator's ZArchive format) or a PS5 package (.pkg / .fpkg /
+// .ffpfsc / .ffpfs), whatever the case of the extension.
 bool IsArchivePath(const std::string& path)
 {
 	std::string ext = path_utf8(utf8_path(path).extension());
 	std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-	return ext == ".zar" || ext == ".pkg" || ext == ".fpkg";
+	return ext == ".zar" || ext == ".pkg" || ext == ".fpkg" || ext == ".ffpfsc" || ext == ".ffpfs";
 }
 
 // Whether `child` is `parent` or sits inside it; both must be canonical paths.
@@ -1431,12 +1431,12 @@ int main(int argc, char** argv)
 					    break;
 				    }
 			    }
-			    // STEP6:6e: a .zar / .pkg / .fpkg archive: the launcher can only see the file name
-			    // (see library.cpp).
+			    // STEP6:6e: a .zar / .pkg / .fpkg / .ffpfsc archive: the launcher can only see the
+			    // file name (see library.cpp).
 			    if (i >= 0 && (*games)[static_cast<size_t>(i)].archive)
 			    {
 				    ui->set_status(slint::SharedString((*games)[static_cast<size_t>(i)].name
-				                                       + " is an archive (.zar / .pkg / .fpkg): the name and serial come from the file name; reading its "
+				                                       + " is an archive (.zar / .pkg / .fpkg / .ffpfsc): the name and serial come from the file name; reading its "
 				                                         "metadata needs zarchive / the package readers, which the launcher doesn't have"));
 			    }
 		    }
@@ -1859,7 +1859,7 @@ int main(int argc, char** argv)
 	ui->on_add_game(
 	    [&, sync_game_dirs]
 	    {
-		    auto p = PickPath(ToStd(ui->get_game()), false, L"Game (eboot.bin, .bin, .elf, .zar, .pkg)", L"eboot.bin;*.bin;*.elf;*.zar;*.pkg;*.fpkg");
+		    auto p = PickPath(ToStd(ui->get_game()), false, L"Game (eboot.bin, .bin, .elf, .zar, .pkg)", L"eboot.bin;*.bin;*.elf;*.zar;*.pkg;*.fpkg;*.ffpfsc;*.ffpfs");
 		    if (p.empty())
 		    {
 			    return;
@@ -1975,7 +1975,7 @@ int main(int argc, char** argv)
 	ui->on_browse_game(
 	    [&]
 	    {
-		    auto p = PickPath(ToStd(ui->get_game()), false, L"Game (eboot.bin, .bin, .elf, .zar, .pkg)", L"eboot.bin;*.bin;*.elf;*.zar;*.pkg;*.fpkg");
+		    auto p = PickPath(ToStd(ui->get_game()), false, L"Game (eboot.bin, .bin, .elf, .zar, .pkg)", L"eboot.bin;*.bin;*.elf;*.zar;*.pkg;*.fpkg;*.ffpfsc;*.ffpfs");
 		    if (!p.empty())
 		    {
 			    ui->set_game(slint::SharedString(p));

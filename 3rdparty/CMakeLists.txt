@@ -110,6 +110,46 @@ else()
 	target_compile_options(zarchive PRIVATE -w)
 endif()
 
+# zlib inflates the RFC 1950 blocks of the PFSC payload stream of FFPFSC
+# packages (and compresses them in the smoke test). zlib's own CMakeLists
+# hardcodes a shared library, a duplicate static one and example binaries, so
+# like zarchive only the sources are fetched and a plain static target is
+# defined here (the repo already ships a ready zconf.h).
+FetchContent_Declare(
+	zlib_source
+	GIT_REPOSITORY https://github.com/madler/zlib.git
+	GIT_TAG 51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf # v1.3.1
+	GIT_SHALLOW FALSE
+	SOURCE_SUBDIR doc # documentation only, no CMakeLists.txt: populate only
+)
+FetchContent_MakeAvailable(zlib_source)
+
+add_library(kyty_zlib STATIC
+	"${zlib_source_SOURCE_DIR}/adler32.c"
+	"${zlib_source_SOURCE_DIR}/compress.c"
+	"${zlib_source_SOURCE_DIR}/crc32.c"
+	"${zlib_source_SOURCE_DIR}/deflate.c"
+	"${zlib_source_SOURCE_DIR}/gzclose.c"
+	"${zlib_source_SOURCE_DIR}/gzlib.c"
+	"${zlib_source_SOURCE_DIR}/gzread.c"
+	"${zlib_source_SOURCE_DIR}/gzwrite.c"
+	"${zlib_source_SOURCE_DIR}/infback.c"
+	"${zlib_source_SOURCE_DIR}/inffast.c"
+	"${zlib_source_SOURCE_DIR}/inflate.c"
+	"${zlib_source_SOURCE_DIR}/inftrees.c"
+	"${zlib_source_SOURCE_DIR}/trees.c"
+	"${zlib_source_SOURCE_DIR}/uncompr.c"
+	"${zlib_source_SOURCE_DIR}/zutil.c"
+)
+add_library(ZLIB::ZLIB ALIAS kyty_zlib)
+target_include_directories(kyty_zlib SYSTEM PUBLIC "${zlib_source_SOURCE_DIR}")
+if(MSVC)
+	target_compile_options(kyty_zlib PRIVATE /W0)
+else()
+	target_compile_options(kyty_zlib PRIVATE -w)
+endif()
+install(FILES "${zlib_source_SOURCE_DIR}/LICENSE" DESTINATION "licenses/zlib")
+
 set(SDL_SHARED OFF CACHE BOOL "" FORCE)
 if(APPLE)
 	# SDL's built-in iconv fallback does not support CP932.
