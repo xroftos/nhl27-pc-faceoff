@@ -1,11 +1,12 @@
 // End-to-end smoke test for the PS5 FPKG archive chain (pkgFpkg ->
 // pkgOuterPfs -> pkgNaps -> pkgPfsReader -> pkgFpkgReader).
 //
-// Builds a synthetic but layout-realistic FPKG — FIH header region, AES-XTS
-// encrypted outer PFS with a plaintext superblock, embedded CNT container
-// after the image, NAPS streaming layout with a RUN record and mount
-// sentinel, inner PFSv2 image in the data-first layout — writes it to a
-// temp file and opens it through the real reader chain.
+// Builds a synthetic but layout-realistic FPKG — FIH header region, outer
+// PFS with a plaintext superblock, embedded CNT container after the image,
+// NAPS streaming layout with a RUN record and mount sentinel, inner PFSv2
+// image in the data-first layout — writes it to a temp file and opens it
+// through the real reader chain. Two scenarios: an AES-XTS encrypted image
+// and a community image left in the clear ("PPRPLAIN-NOAUTH!").
 //
 // Every input the reader needs (content id, EKPFS key, XTS key ladder) is
 // derived here independently of the production code, so a reader that
@@ -111,6 +112,9 @@ constexpr char kContentId[37] = "UP0001-SMOKETEST_00-0000000000000000";
 // A 16-byte seed that is not the plain no-auth seed.
 constexpr char kSeed[17] = "SMOKE-SEED-12345";
 
+// The unencrypted, unauthenticated community-image seed.
+constexpr char kPlainSeed[17] = "PPRPLAIN-NOAUTH!";
+
 const std::string kEbootMarker = "KYTY-SMOKE-EBOOT!";
 constexpr size_t   kEbootSize   = 0x180;
 
@@ -143,9 +147,12 @@ void PutLE64(std::vector<uint8_t>& b, size_t off, uint64_t v) {
 	}
 }
 
+// Label of the scenario currently under test, for failure messages.
+const char* g_scenario = "encrypted";
+
 void Check(bool value, const char* text) {
 	if (!value) {
-		std::fprintf(stderr, "pkgFpkgSmokeTests: FAILED: %s\n", text);
+		std::fprintf(stderr, "pkgFpkgSmokeTests: FAILED (%s): %s\n", g_scenario, text);
 		std::abort();
 	}
 }
@@ -297,10 +304,13 @@ std::vector<uint8_t> BuildNaps() {
 
 // ---------------------------------------------------------------------------
 // Outer PFS envelope: 12 blocks — pfs_image.dat (8), naps_pkg_layout.dat (1),
-// plaintext superblock (1), inode table (1), uroot dirents (1) — encrypted
-// with the real AES-128-XTS ladder and per-block sector classification.
+// plaintext superblock (1), inode table (1), uroot dirents (1). Either
+// encrypted with the real AES-128-XTS ladder and per-block sector
+// classification, or left in the clear with the "PPRPLAIN-NOAUTH!" seed of
+// community images (the plain branch of the outer reader).
 // ---------------------------------------------------------------------------
-std::vector<uint8_t> BuildOuterImage(const uint8_t ekpfs[32], uint64_t* superblock_offset) {
+std::vector<uint8_t> BuildOuterImage(const uint8_t ekpfs[32], uint64_t* superblock_offset,
+                                     bool encrypted) {
 	std::vector<uint8_t> img(12 * kBlock, 0);
 
 	// File payloads.
@@ -316,7 +326,8 @@ std::vector<uint8_t> BuildOuterImage(const uint8_t ekpfs[32], uint64_t* superblo
 	PutLE64(img, sb + 0x30, 5); // dinode count: 0, 1 unused, uroot, 2 files
 	PutLE64(img, sb + 0x40, 1); // dinode table block count
 	PutLE64(img, sb + 0xD8, 10); // inode-sig db[0].block -> the inode table
-	std::memcpy(img.data() + sb + 0x370, kSeed, 16);
+	const char* seed = encrypted ? kSeed : kPlainSeed;
+	std::memcpy(img.data() + sb + 0x370, seed, 16);
 	*superblock_offset = sb;
 
 	// S32 inode table (block 10): 5 inodes x 0x2C8.
@@ -354,26 +365,29 @@ std::vector<uint8_t> BuildOuterImage(const uint8_t ekpfs[32], uint64_t* superblo
 	pos = put_outer_dirent(pos, 4, 1, "naps_pkg_layout.dat");
 	(void)pos;
 
-	// XTS key ladder, exactly as the outer reader derives it from EKPFS and
-	// the per-image seed.
-	uint8_t inner_key[32] = {};
-	Common::PkgCrypto::HmacSha256(ekpfs, 32, reinterpret_cast<const uint8_t*>(kSeed), 16,
-	                              inner_key);
-	uint8_t message[20] = {1, 0, 0, 0}; // LE32(1) ‖ seed
-	std::memcpy(message + 4, kSeed, 16);
-	uint8_t enc_key[32] = {};
-	Common::PkgCrypto::HmacSha256(inner_key, 32, message, sizeof(message), enc_key);
-	const Common::PkgCrypto::AesXts xts(enc_key + 16, enc_key);
+	if (encrypted) {
+		// XTS key ladder, exactly as the outer reader derives it from EKPFS
+		// and the per-image seed.
+		uint8_t inner_key[32] = {};
+		Common::PkgCrypto::HmacSha256(ekpfs, 32, reinterpret_cast<const uint8_t*>(kSeed), 16,
+		                              inner_key);
+		uint8_t message[20] = {1, 0, 0, 0}; // LE32(1) ‖ seed
+		std::memcpy(message + 4, kSeed, 16);
+		uint8_t enc_key[32] = {};
+		Common::PkgCrypto::HmacSha256(inner_key, 32, message, sizeof(message), enc_key);
+		const Common::PkgCrypto::AesXts xts(enc_key + 16, enc_key);
 
-	// Encrypt every block except the plaintext superblock. Sector
-	// classification: pfs_image.dat data blocks use the plain index, every
-	// other block the flagged one.
-	for (size_t block = 0; block < 12; ++block) {
-		if (block == 9) {
-			continue;
+		// Encrypt every block except the plaintext superblock. Sector
+		// classification: pfs_image.dat data blocks use the plain index,
+		// every other block the flagged one.
+		for (size_t block = 0; block < 12; ++block) {
+			if (block == 9) {
+				continue;
+			}
+			const uint64_t sector = block < 8 ? block : (kSigned | block);
+			xts.Encrypt(img.data() + block * kBlock, img.data() + block * kBlock, kBlock,
+			            sector);
 		}
-		const uint64_t sector = block < 8 ? block : (kSigned | block);
-		xts.Encrypt(img.data() + block * kBlock, img.data() + block * kBlock, kBlock, sector);
 	}
 	return img;
 }
@@ -399,12 +413,13 @@ void DeriveEkpfs(const char content_id[36], uint8_t ekpfs[32]) {
 	Common::PkgCrypto::Sha3_256(msg, 96, ekpfs);
 }
 
-std::vector<uint8_t> BuildFpkg() {
+std::vector<uint8_t> BuildFpkg(bool encrypted) {
 	uint8_t ekpfs[32] = {};
 	DeriveEkpfs(kContentId, ekpfs);
 
 	uint64_t superblock_offset = 0;
-	const std::vector<uint8_t> outer = BuildOuterImage(ekpfs, &superblock_offset);
+	const std::vector<uint8_t> outer =
+	    BuildOuterImage(ekpfs, &superblock_offset, encrypted);
 	const uint64_t pfs_offset = 0x10000;
 	const uint64_t pfs_size   = outer.size();
 	const uint64_t cnt_offset = pfs_offset + pfs_size;
@@ -445,28 +460,8 @@ std::vector<uint8_t> BuildFpkg() {
 	return pkg;
 }
 
-} // namespace
-
-int main() {
-	// Write the synthetic package to the session temp directory.
-	std::filesystem::path dir = "/tmp/opencode";
-	std::error_code      ec;
-	if (!std::filesystem::is_directory(dir, ec)) {
-		dir = std::filesystem::temp_directory_path(ec);
-	}
-	const std::filesystem::path pkg_path = dir / "pkgFpkgSmokeTest.pkg";
-	{
-		const std::vector<uint8_t> pkg = BuildFpkg();
-		std::FILE*                 f   = std::fopen(pkg_path.c_str(), "wb");
-		Check(f != nullptr, "cannot create the synthetic package");
-		const size_t wrote = std::fwrite(pkg.data(), 1, pkg.size(), f);
-		std::fclose(f);
-		Check(wrote == pkg.size(), "short write of the synthetic package");
-	}
-
-	auto reader = Common::PkgFpkgReader::OpenFpkgArchive(pkg_path);
-	Check(reader != nullptr, "OpenFpkgArchive failed on the synthetic package");
-
+// The full assertion suite, run against every scenario.
+void CheckArchive(const std::shared_ptr<Common::ArchiveReader>& reader) {
 	// Archive root: the /uroot/app0 directory.
 	auto root = reader->Find("");
 	Check(root.has_value() && !root->is_file, "archive root is not a directory");
@@ -517,8 +512,46 @@ int main() {
 	Check(!reader->Find("missing.bin").has_value(), "missing.bin must not be found");
 	Check(!reader->Find("eboot.bin/nested").has_value(), "a file cannot hold children");
 	Check(!reader->Find("sce_sys/missing").has_value(), "sce_sys/missing must not be found");
+}
 
-	std::filesystem::remove(pkg_path, ec);
+} // namespace
+
+int main() {
+	std::filesystem::path dir = "/tmp/opencode";
+	std::error_code      ec;
+	if (!std::filesystem::is_directory(dir, ec)) {
+		dir = std::filesystem::temp_directory_path(ec);
+	}
+
+	// Scenario 1: an encrypted package with the real key ladder. Scenario 2:
+	// a community image left in the clear, where the outer reader must take
+	// the plain "PPRPLAIN-NOAUTH!" branch and never touch crypto.
+	struct Scenario {
+		const char* name;
+		bool        encrypted;
+		const char* file_name;
+	};
+	for (const Scenario& scenario:
+	     {Scenario {"encrypted", true, "pkgFpkgSmokeTest.pkg"},
+	      Scenario {"plain", false, "pkgFpkgSmokeTestPlain.pkg"}}) {
+		g_scenario          = scenario.name;
+		const auto pkg_path = dir / scenario.file_name;
+		{
+			const std::vector<uint8_t> pkg = BuildFpkg(scenario.encrypted);
+			std::FILE*                 f   = std::fopen(pkg_path.c_str(), "wb");
+			Check(f != nullptr, "cannot create the synthetic package");
+			const size_t wrote = std::fwrite(pkg.data(), 1, pkg.size(), f);
+			std::fclose(f);
+			Check(wrote == pkg.size(), "short write of the synthetic package");
+		}
+
+		auto reader = Common::PkgFpkgReader::OpenFpkgArchive(pkg_path);
+		Check(reader != nullptr, "OpenFpkgArchive failed on the synthetic package");
+		CheckArchive(reader);
+
+		std::filesystem::remove(pkg_path, ec);
+	}
+
 	std::printf("pkgFpkgSmokeTests: all cases passed\n");
 	return 0;
 }
