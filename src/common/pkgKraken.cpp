@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <vector>
 
 // Port of ProsperoPkgTool's clean-room Oodle Kraken ("newLZ") block decoder
@@ -67,11 +68,13 @@ inline void WriteLE64(std::vector<u8>& b, int off, u64 v) {
 	}
 }
 
+// <bit> keeps these portable: MSVC has no __builtin_clz/__builtin_ctz, and
+// every supported compiler lowers the std functions to lzcnt/bsr/tzcnt.
 inline int CountLeadingZeros32(u32 x) {
-	return x == 0 ? 32 : __builtin_clz(x);
+	return std::countl_zero(x);
 }
 inline int CountTrailingZeros32(u32 x) {
-	return x == 0 ? 32 : __builtin_ctz(x);
+	return std::countr_zero(x);
 }
 inline int MostSignificantBit(u32 x) {
 	return x == 0 ? 0 : 31 - CountLeadingZeros32(x);
@@ -87,11 +90,14 @@ inline u32 RotLeft32(u32 x, int n) {
 	return (x << n) | (x >> (32 - n));
 }
 
+// Manual byte shuffles: MSVC has no __builtin_bswap, and every compiler
+// pattern-matches these into a single bswap instruction.
 inline u32 BSwap32(u32 v) {
-	return __builtin_bswap32(v);
+	return ((v & 0xFFu) << 24) | ((v & 0xFF00u) << 8) | ((v >> 8) & 0xFF00u) | (v >> 24);
 }
 inline u64 BSwap64(u64 v) {
-	return __builtin_bswap64(v);
+	return (static_cast<u64>(BSwap32(static_cast<u32>(v))) << 32) |
+	       BSwap32(static_cast<u32>(v >> 32));
 }
 
 // --------------------------------------------------------------- BitReader --
