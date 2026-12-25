@@ -221,6 +221,13 @@ add_subdirectory(nlohmann_json EXCLUDE_FROM_ALL)
 # CrossCreaseNet: the CrossCrease friends panel shared by every CrossCrease game (libs/crosscreaseSocial.cpp).
 set(CROSSCREASE_FRIENDS_PANEL_LIBS imgui SDL3::SDL3-static nlohmann_json::nlohmann_json)
 add_subdirectory(crosscreasenet EXCLUDE_FROM_ALL)
+# The panel is ordinary upstream code with try/catch, and the Linux toolchains
+# carry exceptions off by default (utils.cmake); turn them back on for the
+# panel the same way the root CMakeLists does for common's SoftExitScope code.
+# clang-cl (Windows) compiles without -fno-exceptions and needs nothing.
+if(NOT KYTY_CLANG_CL)
+	target_compile_options(crosscrease_friends_panel PRIVATE -fexceptions)
+endif()
 
 set(SPDLOG_BUILD_ALL OFF CACHE BOOL "" FORCE)
 set(SPDLOG_BUILD_EXAMPLE OFF CACHE BOOL "" FORCE)
